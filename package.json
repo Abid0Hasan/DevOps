@@ -1,0 +1,19 @@
+{
+  "name": "devops-task-service",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Small observable web service for DevOps task",
+  "type": "module",
+  "scripts": {
+    "start": "node src/server.js",
+    "lint": "eslint src test",
+    "test": "node --test",
+    "test:coverage": "node --test --experimental-test-coverage"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "devDependencies": {
+    "eslint": "9.22.0"
+  }
+}

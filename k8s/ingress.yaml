@@ -1,0 +1,18 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: devops-task-service
+  namespace: devops-task
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: devops-task.local
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: devops-task-service
+                port:
+                  name: http

@@ -1,0 +1,14 @@
+node_modules
+npm-debug.log*
+.git
+.gitignore
+.env
+.env.*
+coverage
+*.md
+Dockerfile*
+docker-compose*.yml
+.github
+terraform
+k8s
+scripts

@@ -1,0 +1,11 @@
+[Unit]
+Description=Collect system health metrics and log threshold warnings
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+Environment=HEALTH_LOG_FILE=/var/log/devops-task/health_log.txt
+Environment=HEALTH_LOG_MAX_BYTES=1048576
+Environment=HEALTH_LOG_ROTATIONS=5
+ExecStart=/usr/local/sbin/system_health.sh --disk 80 --cpu 90 --mem 85

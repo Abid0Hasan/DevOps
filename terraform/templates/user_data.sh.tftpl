@@ -1,0 +1,21 @@
+#!/bin/bash
+set -Eeuo pipefail
+exec > >(tee -a /var/log/devops-task-bootstrap.log | logger -t user-data -s 2>/dev/console) 2>&1
+
+dnf install -y docker curl
+systemctl enable --now docker
+
+# The awslogs driver forwards container stdout/stderr directly to this pre-created log group.
+docker pull '${app_image}'
+docker run -d \
+  --name devops-task-service \
+  --restart unless-stopped \
+  --log-driver awslogs \
+  --log-opt awslogs-region='${aws_region}' \
+  --log-opt awslogs-group='${log_group}' \
+  --log-opt awslogs-stream='${environment}-{{.Name}}' \
+  -e PORT=8080 \
+  -e LOG_LEVEL=info \
+  -e ENVIRONMENT='${environment}' \
+  -p '0.0.0.0:${app_port}:8080' \
+  '${app_image}'

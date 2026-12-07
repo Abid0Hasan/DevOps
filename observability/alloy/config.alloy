@@ -1,0 +1,37 @@
+discovery.docker "containers" {
+  host             = "unix:///var/run/docker.sock"
+  refresh_interval = "10s"
+}
+
+loki.process "docker" {
+  forward_to = [loki.write.local.receiver]
+
+  stage.json {
+    expressions = {
+      level  = "level",
+      path   = "path",
+      status = "status",
+    }
+  }
+
+  // Keep only low-cardinality severity as an index label. Path and status remain
+  // parsed log fields for filters, avoiding unbounded label cardinality.
+  stage.labels {
+    values = {
+      level = "level",
+    }
+  }
+}
+
+loki.source.docker "containers" {
+  host       = "unix:///var/run/docker.sock"
+  targets    = discovery.docker.containers.targets
+  labels     = { job = "docker" }
+  forward_to = [loki.process.docker.receiver]
+}
+
+loki.write "local" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}

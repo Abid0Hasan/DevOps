@@ -1,0 +1,14 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: devops-task-service
+  namespace: devops-task
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: devops-task-service
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP
