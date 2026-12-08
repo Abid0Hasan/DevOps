@@ -7,16 +7,22 @@ on:
 
 permissions:
   contents: read
-  packages: write
-  id-token: write
 
 concurrency:
   group: production-deploy
   cancel-in-progress: false
 
 jobs:
+  quality-gates:
+    name: Required CI and security checks
+    uses: ./.github/workflows/ci.yml
+
   publish:
     name: Build and publish multi-architecture image
+    needs: quality-gates
+    permissions:
+      contents: read
+      packages: write
     runs-on: ubuntu-latest
     outputs:
       image: ${{ steps.image.outputs.name }}
@@ -25,7 +31,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
       - id: version
         name: Read semantic version
         run: |
@@ -64,7 +70,11 @@ jobs:
 
   deploy:
     name: Deploy to EC2 through Systems Manager
-    needs: publish
+    needs: [quality-gates, publish]
+    if: vars.AWS_ROLE_ARN != '' && vars.AWS_REGION != '' && vars.EC2_INSTANCE_ID != '' && vars.APP_URL != ''
+    permissions:
+      contents: read
+      id-token: write
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -78,6 +88,9 @@ jobs:
           EC2_INSTANCE_ID: ${{ vars.EC2_INSTANCE_ID }}
           APP_URL: ${{ vars.APP_URL }}
           IMAGE: ${{ needs.publish.outputs.image }}:sha-${{ github.sha }}
+          APP_VERSION: ${{ needs.publish.outputs.version }}
+          ENVIRONMENT: production
+          LOG_LEVEL: info
         run: |
           set -euo pipefail
           if [[ -z "$AWS_REGION" || -z "$EC2_INSTANCE_ID" || -z "$APP_URL" || -z "${{ vars.AWS_ROLE_ARN }}" ]]; then
@@ -85,7 +98,7 @@ jobs:
             exit 1
           fi
           SCRIPT_B64="$(base64 -w0 scripts/deploy-remote.sh)"
-          REMOTE_COMMAND="echo '${SCRIPT_B64}' | base64 -d | DEPLOY_IMAGE='${IMAGE}' bash"
+          REMOTE_COMMAND="echo '${SCRIPT_B64}' | base64 -d | DEPLOY_IMAGE='${IMAGE}' APP_VERSION='${APP_VERSION}' ENVIRONMENT='${ENVIRONMENT}' LOG_LEVEL='${LOG_LEVEL}' bash"
           PARAMETERS="$(jq -cn --arg command "$REMOTE_COMMAND" '{commands: [$command]}')"
           COMMAND_ID="$(aws ssm send-command \
             --region "$AWS_REGION" \

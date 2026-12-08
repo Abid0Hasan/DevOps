@@ -17,31 +17,44 @@ function log(level, fields) {
 
 const requestCounts = new Map();
 const errorCounts = new Map();
+const metricRoutes = new Set(['/', '/health', '/metrics']);
+const metricMethods = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']);
 const durationBuckets = [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10];
 const durationCounts = new Map(durationBuckets.map((bound) => [bound, 0]));
 let durationSum = 0;
 let durationCount = 0;
 let shuttingDown = false;
 
-function increment(map, key) { map.set(key, (map.get(key) ?? 0) + 1); }
+function increment(map, method, route) {
+  let routes = map.get(method);
+  if (!routes) {
+    routes = new Map();
+    map.set(method, routes);
+  }
+  routes.set(route, (routes.get(route) ?? 0) + 1);
+}
+function counterSamples(name, counters) {
+  return [...counters].flatMap(([method, routes]) => [...routes].map(([route, count]) =>
+    `${name}{method="${escapeLabel(method)}",route="${escapeLabel(route)}",environment="${escapeLabel(ENVIRONMENT)}"} ${count}`));
+}
 function escapeLabel(value) { return String(value).replaceAll('\\', '\\\\').replaceAll('"', '\\"').replaceAll('\n', '\\n'); }
 function metricsText() {
   const lines = [
     '# HELP http_requests_total Total HTTP requests.',
     '# TYPE http_requests_total counter',
-    ...[...requestCounts].map(([route, count]) => `http_requests_total{method="GET",route="${escapeLabel(route)}"} ${count}`),
+    ...counterSamples('http_requests_total', requestCounts),
     '# HELP http_errors_total Total HTTP error responses.',
     '# TYPE http_errors_total counter',
-    ...[...errorCounts].map(([route, count]) => `http_errors_total{method="GET",route="${escapeLabel(route)}"} ${count}`),
+    ...counterSamples('http_errors_total', errorCounts),
     '# HELP http_request_duration_seconds HTTP request duration in seconds.',
     '# TYPE http_request_duration_seconds histogram',
   ];
   for (const bound of durationBuckets) {
-    lines.push(`http_request_duration_seconds_bucket{le="${bound}"} ${durationCounts.get(bound)}`);
+    lines.push(`http_request_duration_seconds_bucket{environment="${escapeLabel(ENVIRONMENT)}",le="${bound}"} ${durationCounts.get(bound)}`);
   }
-  lines.push(`http_request_duration_seconds_bucket{le="+Inf"} ${durationCount}`);
-  lines.push(`http_request_duration_seconds_sum ${durationSum.toFixed(6)}`);
-  lines.push(`http_request_duration_seconds_count ${durationCount}`);
+  lines.push(`http_request_duration_seconds_bucket{environment="${escapeLabel(ENVIRONMENT)}",le="+Inf"} ${durationCount}`);
+  lines.push(`http_request_duration_seconds_sum{environment="${escapeLabel(ENVIRONMENT)}"} ${durationSum.toFixed(6)}`);
+  lines.push(`http_request_duration_seconds_count{environment="${escapeLabel(ENVIRONMENT)}"} ${durationCount}`);
   return `${lines.join('\n')}\n`;
 }
 
@@ -50,6 +63,8 @@ export function createServer() {
     const started = process.hrtime.bigint();
     const route = req.url?.split('?')[0] ?? '/';
     const method = req.method ?? 'GET';
+    const metricRoute = metricRoutes.has(route) ? route : 'other';
+    const metricMethod = metricMethods.has(method) ? method : 'OTHER';
     let status = 200;
     let body;
     if (method !== 'GET') {
@@ -75,8 +90,8 @@ export function createServer() {
     res.statusCode = status;
     res.end(body);
 
-    increment(requestCounts, route);
-    if (status >= 400) increment(errorCounts, route);
+    increment(requestCounts, metricMethod, metricRoute);
+    if (status >= 400) increment(errorCounts, metricMethod, metricRoute);
     const duration = Number(process.hrtime.bigint() - started) / 1e9;
     durationCount += 1;
     durationSum += duration;

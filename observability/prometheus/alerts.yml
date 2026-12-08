@@ -11,7 +11,7 @@ groups:
           description: Prometheus has failed to scrape the application for at least two minutes.
 
       - alert: AppHighErrorRate
-        expr: sum(rate(http_errors_total[5m])) / clamp_min(sum(rate(http_requests_total[5m])), 0.001) > 0.05
+        expr: sum by (environment) (rate(http_errors_total[5m])) / clamp_min(sum by (environment) (rate(http_requests_total[5m])), 0.001) > 0.05
         for: 5m
         labels:
           severity: warning
@@ -20,7 +20,7 @@ groups:
           description: The rolling five-minute error ratio has remained above 5 percent for five minutes.
 
       - alert: HostDiskUsageHigh
-        expr: (1 - node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs"} / node_filesystem_size_bytes{fstype!~"tmpfs|overlay|squashfs"}) > 0.80
+        expr: (1 - node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs|9p"} / node_filesystem_size_bytes{fstype!~"tmpfs|overlay|squashfs|9p"}) > 0.80
         for: 10m
         labels:
           severity: warning

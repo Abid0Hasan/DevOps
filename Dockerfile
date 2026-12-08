@@ -1,11 +1,11 @@
 # syntax=docker/dockerfile:1
-FROM node:22.14.0-alpine3.21 AS build
+FROM node:24-alpine@sha256:c20202e30389495313c0525dea9595a486ff2b09dda6bdf40bf95706e2498a54 AS build
 WORKDIR /app
-COPY package.json ./
-RUN npm install --omit=dev --ignore-scripts && npm cache clean --force
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
 COPY src ./src
 
-FROM node:22.14.0-alpine3.21 AS runtime
+FROM node:24-alpine@sha256:c20202e30389495313c0525dea9595a486ff2b09dda6bdf40bf95706e2498a54 AS runtime
 ENV NODE_ENV=production PORT=8080 LOG_LEVEL=info ENVIRONMENT=production
 WORKDIR /app
 RUN addgroup -S -g 10001 app && adduser -S -u 10001 -G app app
@@ -17,5 +17,5 @@ HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 CMD ["node
 LABEL org.opencontainers.image.title="devops-task-service" \
       org.opencontainers.image.description="Small observable web service for DevOps task" \
       org.opencontainers.image.version="1.0.0" \
-      org.opencontainers.image.source="https://github.com/REPLACE_WITH_OWNER/devops-task-service"
+      org.opencontainers.image.source="https://github.com/Abid0Hasan/DevOps"
 CMD ["node", "src/server.js"]

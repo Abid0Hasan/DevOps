@@ -19,31 +19,41 @@ A small HTTP service built for the DevOps end-to-end task. It serves the require
 
 The process handles `SIGTERM` and `SIGINT` by stopping acceptance of new connections and allowing active connections to close.
 
+## Prerequisites
+
+- Docker Engine/Desktop with Docker Compose V2 for container and monitoring workflows.
+- Node.js 24 or later and npm for local development.
+- Terraform 1.10 or later for the AWS IaC checks; AWS credentials are only needed for AWS plan/deploy workflows.
+- `kubectl` and a local cluster such as kind, minikube, or k3d for live Kubernetes validation.
+- Bash and systemd on Linux for the host health automation and timer.
+
 ## Local development
 
-Requires Node.js 22 or later.
+Requires Node.js 24 or later.
 
 ```sh
-npm install
+npm ci
 npm run lint
 npm test
 npm run test:coverage
 npm start
 ```
 
+`npm ci` installs the exact dependency versions in `package-lock.json` and is preferred when reproducing the checked-in dependency tree. `npm install` is appropriate when intentionally changing dependencies. ESLint is the only application development dependency; runtime code uses Node.js built-ins.
+
 ## Container
 
 ```sh
-docker compose up --build
+docker compose up --pull always --build
 ```
 
-The service is published at `http://localhost:8080`. Compose applies a restart policy, health check, and CPU/memory limits. The image uses a pinned Node Alpine base tag and runs as UID/GID 10001. The final image size is **224 MB** in the local build measured for this task.
+The service is published at `http://localhost:8080`. Compose applies a restart policy, health check, and CPU/memory limits. The image uses a digest-pinned Node Alpine base and runs as UID/GID 10001. Its dependencies are installed using `npm ci` and the committed lockfile. Image size varies by platform and base image; inspect the built image locally with `docker image inspect devops-task-service:local --format '{{.Size}}'`.
 
 ## CI/CD workflows
 
-`.github/workflows/ci.yml` runs for pull requests and pushes to `main`. It runs ESLint, unit tests with Node's coverage report, Hadolint, ShellCheck, builds the container, and runs Trivy with `CRITICAL` severity as a failing gate. `package-lock.json` pins the JavaScript dependency tree used by `npm ci`.
+`.github/workflows/ci.yml` runs for pull requests and is called as a required quality-gate workflow by `.github/workflows/deploy.yml` on pushes to `main`. It runs ESLint, unit tests with Node's coverage report, Hadolint, ShellCheck, Terraform checks, builds the container, and runs Trivy with `CRITICAL` severity as a failing gate. `package-lock.json` pins the JavaScript dependency tree used by `npm ci`. Node 24 is used consistently by local development, CI, and the container.
 
-`.github/workflows/deploy.yml` runs on pushes to `main` and supports manual dispatch. It builds and pushes `linux/amd64` and `linux/arm64` images to GHCR with BuildKit GitHub Actions layer cache. Images receive both a `sha-<full-commit-sha>` tag and the semantic version from `package.json`; deployment uses the commit tag. `latest` is not used as the deployment reference. Deployment runs through AWS Systems Manager (SSM), smoke-tests `/health` on the EC2 host, and restores the previously running image if the new service health check fails.
+`.github/workflows/deploy.yml` runs on pushes to `main` and supports manual dispatch. It calls the CI workflow as a required quality-gate dependency before publishing; failed tests or Critical-severity image findings prevent release. It builds and pushes `linux/amd64` and `linux/arm64` images to GHCR with BuildKit GitHub Actions layer cache. Images receive both a `sha-<full-commit-sha>` tag and the semantic version from `package.json`; deployment uses the commit tag. `latest` is not used as the deployment reference. Deployment runs through AWS Systems Manager (SSM), smoke-tests `/health` on the EC2 host, and restores the previously running image if the new service health check fails.
 
 ### GitHub repository configuration
 
@@ -60,11 +70,11 @@ No long-lived AWS access key or GitHub secret is needed. The workflow uses `GITH
 
 Make the GHCR package public after its first publish so the EC2 host can pull it without registry credentials. If policy requires a private package, configure read-only GHCR authentication on the instance; do not pass registry credentials through SSM commands.
 
-The EC2 instance must be online and managed by Systems Manager, have the SSM Agent and Docker installed, have an instance profile permitting SSM managed-instance access, and have outbound access to GHCR and SSM endpoints. Allow inbound TCP port 8080 from intended clients. The deploy script uses `curl`, `bash`, and `base64` on the host. The previous image must remain locally available for rollback.
+The EC2 instance must be online and managed by Systems Manager, have the SSM Agent and Docker installed, have an instance profile permitting SSM managed-instance access, and have outbound access to GHCR and SSM endpoints. Allow inbound TCP port 8080 from intended clients. The deploy script uses `curl`, `bash`, and `base64` on the host. The previous image must remain locally available for rollback. The deploy job runs only when all four AWS Actions variables are set; otherwise image publishing may succeed while EC2 deployment is skipped.
 
 ## AWS infrastructure with Terraform
 
-The reusable module in `terraform/` provisions a configurable EC2 instance in a selected or default VPC, a security group allowing only the application ingress port, an instance profile for SSM and CloudWatch Logs, a retained CloudWatch log group, and an OIDC role for this repository's deployment workflow. The instance installs Docker and starts the configured GHCR image; Docker's `awslogs` driver sends stdout/stderr to the configured log group. IMDSv2 is required and the root volume is encrypted. No long-lived AWS keys are stored or used by the code.
+The reusable module in `terraform/` provisions a configurable EC2 instance in a selected or default VPC, a security group allowing only the application ingress port, HTTPS egress, DNS egress limited to the selected VPC CIDR, an instance profile for SSM and CloudWatch Logs, a retained CloudWatch log group, and an OIDC role for this repository's deployment workflow. The instance installs Docker and starts the configured GHCR image; Docker's `awslogs` driver sends stdout/stderr to the configured log group. IMDSv2 is required and the root volume is encrypted. No long-lived AWS keys are stored or used by the code.
 
 ### Remote state setup
 
@@ -92,9 +102,9 @@ Use the production backend key and production tfvars for production; each enviro
 
 Copy the Terraform outputs `github_deploy_role_arn`, `instance_id`, and `app_url` into GitHub Actions variables as `AWS_ROLE_ARN`, `EC2_INSTANCE_ID`, and `APP_URL` respectively, and set `AWS_REGION` to the selected region. The IAM trust policy restricts OIDC to this repository's `main` ref; its policy permits sending `AWS-RunShellScript` to the created instance and reading SSM command status. The instance profile uses SSM managed-instance access plus scoped CloudWatch log-stream write permissions.
 
-The EC2 instance type is configurable per environment (`t3.micro` in examples); verify current regional Free Tier eligibility and quotas before applying. The default VPC public subnet is used for straightforward bootstrap and public HTTP service access. For production, use a private subnet and controlled ingress/egress if available, and supply explicit VPC/CIDR inputs.
+The EC2 instance type is configurable per environment (`t3.micro` in examples); verify current regional Free Tier eligibility and quotas before applying. The default VPC public subnet is used for straightforward bootstrap and public HTTP service access. HTTPS egress remains open to reach public SSM, GHCR, and package endpoints; DNS egress is scoped to the VPC CIDR. Security groups cannot restrict HTTPS by hostname, so this still permits connections to any public IPv4 destination on port 443. For production, use VPC endpoints or a controlled egress proxy, private subnets, and restricted ingress. Supply explicit VPC/CIDR inputs and verify DNS resolution and required endpoint access before applying.
 
-The CI workflow requires no repository secrets. It also runs Terraform formatting and validation without contacting an AWS account. Dockerfile lint uses Hadolint; `scripts/deploy-remote.sh` is checked with ShellCheck.
+The CI workflow requires no repository secrets. It also runs Terraform formatting and validation without contacting an AWS account. Dockerfile lint uses Hadolint; both `scripts/deploy-remote.sh` and `scripts/system_health.sh` are checked with ShellCheck.
 
 ## Deployment safety and rollback
 
@@ -102,7 +112,7 @@ The remote script pulls and starts the candidate on a loopback-only temporary po
 
 ## Image security and operations
 
-The multi-stage Dockerfile installs runtime dependencies in the build stage and copies only runtime files into the final image. The final image has an HTTP health check and OCI metadata labels. `.dockerignore` excludes local dependencies, repository metadata, environment files, tests, and docs from the build context.
+The multi-stage Dockerfile installs runtime dependencies in the build stage and copies only runtime files into the final image. The final image has an HTTP health check and OCI metadata labels. `.dockerignore` excludes local dependencies, repository metadata, environment files, tests, Terraform/Kubernetes sources, screenshots, and documentation from the build context.
 
 ## Local observability stack
 
@@ -115,13 +125,13 @@ Set `GRAFANA_ADMIN_USER` and `GRAFANA_ADMIN_PASSWORD` in the shell environment (
 ```sh
 # Bash
 export GRAFANA_ADMIN_PASSWORD='provide-a-unique-local-password'
-docker compose -f docker-compose.yml -f docker-compose.monitoring.yml --profile monitoring up -d --build
+docker compose -f docker-compose.yml -f docker-compose.monitoring.yml --profile monitoring up --pull always -d --build
 ```
 
 ```powershell
 # PowerShell
 $env:GRAFANA_ADMIN_PASSWORD = Read-Host 'Grafana admin password'
-docker compose -f docker-compose.yml -f docker-compose.monitoring.yml --profile monitoring up -d --build
+docker compose -f docker-compose.yml -f docker-compose.monitoring.yml --profile monitoring up --pull always -d --build
 ```
 
 Grafana is at `http://localhost:3000`; sign in with `admin` (or set `GRAFANA_ADMIN_USER`) and the environment-provided password. The password is required by Compose, is not stored in the repository, and `.env` files are ignored by Git. Stop this project with the same Compose file arguments and `down`; persistent metrics, logs, and Grafana data are in named volumes.
@@ -136,7 +146,7 @@ The dashboard JSON is committed and provisioning is automatic. Live screenshots 
 - ![Host Overview dashboard](observability/screenshots/host.png)
 - ![Container Overview dashboard](observability/screenshots/containers.png)
 
-The captures show the Docker Desktop Linux VM. Its cAdvisor only exposes an aggregate cgroup in this environment, so the container panels show the available aggregate series; on Linux hosts, cAdvisor typically exposes individual container series and limits.
+The captures show the Docker Desktop Linux VM. Its cAdvisor may expose only an aggregate cgroup in this environment, so container panels can show aggregate rather than per-container series; on Linux hosts, cAdvisor typically exposes individual container series and limits.
 
 ### Investigate an error spike
 
@@ -150,7 +160,7 @@ The captures show the Docker Desktop Linux VM. Its cAdvisor only exposes an aggr
 | Alert | Threshold and duration | Rationale |
 |---|---|---|
 | `AppInstanceDown` | `up == 0` for 2 minutes | Tolerates a brief restart or one missed scrape while identifying persistent loss of app telemetry. |
-| `AppHighErrorRate` | Error ratio above 5% for 5 minutes | Avoids paging on isolated errors; sustained user-visible failures warrant investigation. |
+| `AppHighErrorRate` | Per-environment error ratio above 5% for 5 minutes | Separating environments avoids combining local and other environment traffic; the delay filters isolated errors while sustained user-visible failures warrant investigation. |
 | `HostDiskUsageHigh` | Non-ephemeral filesystem above 80% for 10 minutes | Provides time to clean/expand storage before exhaustion; excludes temporary and container overlay filesystems. |
 | `ContainerMemoryNearLimit` | Above 90% of limit for 5 minutes | Warns before OOM termination while filtering out unlimited containers. |
 
@@ -190,6 +200,52 @@ journalctl -u system-health.service
 
 The timer starts after boot, then runs every five minutes. The service uses root because host-wide process and filesystem inspection can require elevated access; restrict the installed script and log directory to administrators. Its exit code remains available to systemd/monitoring integrations; warning messages are written to the journal and the timestamped report goes to `/var/log/devops-task/health_log.txt`.
 
+## Architecture
+
+```mermaid
+flowchart LR
+  client[Client] -->|HTTP 8080| app[Node.js service]
+  app -->|stdout JSON logs| alloy[Grafana Alloy]
+  app -->|/metrics| prometheus[Prometheus]
+  alloy --> loki[Loki]
+  nodeexp[Node Exporter] --> prometheus
+  cadvisor[cAdvisor] --> prometheus
+  prometheus --> grafana[Grafana]
+  loki --> grafana
+  source[Git push or pull request] --> ci[GitHub Actions CI]
+  ci -->|required workflow gates| publish[Release workflow]
+  publish -->|SHA and version tags| registry[GHCR]
+  registry -. optional AWS assessment deployment .-> ec2[EC2 via SSM]
+  source -. optional local assessment .-> k8s[Kubernetes cluster]
+```
+
+The local app and monitoring stack are runnable without AWS. The release workflow's EC2 deploy job is skipped unless all required AWS repository variables are configured; AWS provisioning is not required for local development or Kubernetes use.
+
+## Design decisions and trade-offs
+
+- The app uses Node's built-in HTTP module to keep the runtime dependency set small; routing and metrics behavior are implemented in project code.
+- Request counters and histogram state are in memory, so they reset on process restart. Prometheus scrape history is the monitoring source, not durable business data.
+- The Docker build uses a multi-stage, digest-pinned Node Alpine image and `npm ci` for repeatable installs. Regular base-image refresh and vulnerability scans remain necessary.
+- Monitoring uses Prometheus for time-series data and Loki for logs. Alloy indexes only bounded labels; cAdvisor is privileged and Alloy has Docker socket access, so this stack is for a trusted host, not an untrusted multi-tenant environment.
+- Local host metrics on Docker Desktop describe its Linux VM and may not match native Windows/macOS metrics. Per-container cAdvisor detail depends on host support.
+- Terraform keeps the EC2 example low-resource and uses SSM/OIDC instead of SSH keys, at the cost of requiring AWS account setup and outbound access to SSM, GHCR, and package services.
+
+## Approximate AWS monthly cost (illustrative)
+
+The Terraform example describes one always-on `t3.micro` EC2 instance, an 8 GiB gp3 root disk, one public IPv4 address, CloudWatch log ingestion/storage, and S3 Terraform state. Exact prices depend on region, current account Free Tier eligibility, usage, log volume/retention, outbound transfer, and taxes. A planning estimate is approximately **$8–$20/month before account-specific credits**, assuming a 30-day month, continuous Linux `t3.micro` use in us-east-1, one 8 GiB gp3 disk, one public IPv4 address, low CloudWatch ingestion, and negligible S3 state/data transfer. AWS's published examples price public IPv4 at $0.005/hour (about $3.60 per 30-day month) and gp3 storage at $0.08/GB-month (about $0.64 for 8 GiB); the estimate allows a broad range for EC2 and CloudWatch, whose exact totals depend on current regional pricing and actual log volume. It excludes NAT Gateway, load balancer, snapshots, taxes, and unusual egress. This is not a quote; check https://calculator.aws/#/addService before provisioning.
+
+## Future improvements
+
+- Add alert notification routing and test delivery.
+- Add tests for signal-driven shutdown, invalid environment values, and log JSON shape.
+- Pin GitHub Actions to reviewed commit SHAs and add artifact provenance/SBOM generation if required by the deployment policy.
+- For production, move EC2 into private subnets, add controlled egress and TLS ingress, and replace public HTTP exposure with an approved edge.
+- Test the Kubernetes rollout, HPA metrics, service routing, and rollback on a local cluster before presenting them as runtime-verified.
+
+## AI tool usage disclosure
+
+Gordon, Docker's AI assistant, was used to help inspect the repository, explain project concepts, and suggest code/configuration improvements. The project owner should review, understand, test, and take responsibility for all submitted changes and generated text.
+
 ## Kubernetes deployment
 
 The manifests in `k8s/` define the `devops-task` namespace, two-replica rolling Deployment, ClusterIP Service, NGINX Ingress, ConfigMap, Secret resource placeholder, and CPU HPA. The pods run as UID/GID 10001 with a read-only root filesystem, dropped Linux capabilities, no privilege escalation, and the RuntimeDefault seccomp profile. Requests and limits are set; HPA scaling requires a cluster metrics API such as metrics-server.
@@ -204,6 +260,8 @@ kind create cluster --name devops-local
 docker build -t devops-task-service:1.0.0 .
 kind load docker-image devops-task-service:1.0.0 --name devops-local
 kubectl apply -k k8s/
+# Optional single-manifest alternative after prerequisites are present:
+kubectl apply -f k8s/deployment.yaml
 kubectl rollout status deployment/devops-task-service -n devops-task --timeout=180s
 kubectl get deployment,pods,service,hpa -n devops-task
 kubectl port-forward -n devops-task service/devops-task-service 8080:80

@@ -92,11 +92,27 @@ resource "aws_security_group" "app" {
   }
 
   egress {
-    description = "Outbound HTTPS and DNS/update access for SSM, GHCR, and package repositories"
-    from_port   = 0
-    to_port     = 0
-    protocol    = "-1"
+    description = "HTTPS egress for SSM, GHCR, and package repositories"
+    from_port   = 443
+    to_port     = 443
+    protocol    = "tcp"
     cidr_blocks = ["0.0.0.0/0"]
+  }
+
+  egress {
+    description = "DNS queries to the selected VPC resolver"
+    from_port   = 53
+    to_port     = 53
+    protocol    = "udp"
+    cidr_blocks = [data.aws_vpc.selected.cidr_block]
+  }
+
+  egress {
+    description = "DNS TCP fallback to the selected VPC resolver"
+    from_port   = 53
+    to_port     = 53
+    protocol    = "tcp"
+    cidr_blocks = [data.aws_vpc.selected.cidr_block]
   }
 
   tags = { Name = "devops-task-${var.environment}-app" }
