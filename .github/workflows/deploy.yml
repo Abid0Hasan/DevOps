@@ -20,6 +20,7 @@ jobs:
   publish:
     name: Build and publish multi-architecture image
     needs: quality-gates
+    if: needs.quality-gates.result == 'success'
     permissions:
       contents: read
       packages: write
@@ -71,7 +72,7 @@ jobs:
   deploy:
     name: Deploy to EC2 through Systems Manager
     needs: [quality-gates, publish]
-    if: vars.AWS_ROLE_ARN != '' && vars.AWS_REGION != '' && vars.EC2_INSTANCE_ID != '' && vars.APP_URL != ''
+    if: needs.publish.result == 'success' && vars.AWS_ROLE_ARN != '' && vars.AWS_REGION != '' && vars.EC2_INSTANCE_ID != '' && vars.APP_URL != ''
     permissions:
       contents: read
       id-token: write
