@@ -36,4 +36,22 @@ test('GET /metrics exposes request, error, and latency metrics', async () => {
 test('unknown paths return 404 and non-GET methods return 405', async () => {
   assert.equal((await fetch(`${baseUrl}/missing`)).status, 404);
   assert.equal((await fetch(baseUrl, { method: 'POST' })).status, 405);
+  const metrics = await (await fetch(`${baseUrl}/metrics`)).text();
+  assert.match(metrics, /http_requests_total\{method="GET",route="other"/);
+  assert.doesNotMatch(metrics, /route="\/missing"/);
+});
+
+test('metrics preserve the request method and count error responses', async () => {
+  await fetch(baseUrl, { method: 'POST' });
+  const response = await fetch(`${baseUrl}/metrics`);
+  const body = await response.text();
+  const postRequestSample = body.split('\n').find((line) => line.startsWith('http_requests_total{method="POST",route="/",environment='));
+  const postErrorSample = body.split('\n').find((line) => line.startsWith('http_errors_total{method="POST",route="/",environment='));
+  assert.ok(postRequestSample);
+  assert.ok(Number(postRequestSample.split(' ').at(-1)) >= 1);
+  assert.ok(postErrorSample);
+  assert.ok(Number(postErrorSample.split(' ').at(-1)) >= 1);
+  const histogramCount = body.split('\n').find((line) => line.startsWith('http_request_duration_seconds_count{environment='));
+  assert.ok(histogramCount);
+  assert.ok(Number(histogramCount.split(' ').at(-1)) >= 1);
 });

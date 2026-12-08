@@ -11,6 +11,6 @@
   "panels": [
     {"id": 1, "type": "timeseries", "title": "Container CPU usage (cores)", "gridPos": {"h": 8, "w": 12, "x": 0, "y": 0}, "datasource": {"type": "prometheus", "uid": "prometheus"}, "targets": [{"expr": "sum by (id) (rate(container_cpu_usage_seconds_total[5m]))", "legendFormat": "{{id}}", "refId": "A"}]},
     {"id": 2, "type": "timeseries", "title": "Container memory working set", "gridPos": {"h": 8, "w": 12, "x": 12, "y": 0}, "datasource": {"type": "prometheus", "uid": "prometheus"}, "targets": [{"expr": "container_memory_working_set_bytes", "legendFormat": "{{id}}", "refId": "A"}]},
-    {"id": 3, "type": "timeseries", "title": "Memory used relative to container limit", "gridPos": {"h": 8, "w": 24, "x": 0, "y": 8}, "fieldConfig": {"defaults": {"unit": "percentunit", "min": 0, "max": 1}, "overrides": []}, "datasource": {"type": "prometheus", "uid": "prometheus"}, "targets": [{"expr": "container_memory_working_set_bytes / container_spec_memory_limit_bytes > 0", "legendFormat": "{{id}}", "refId": "A"}]}
+    {"id": 3, "type": "timeseries", "title": "Memory used relative to container limit", "gridPos": {"h": 8, "w": 24, "x": 0, "y": 8}, "fieldConfig": {"defaults": {"unit": "percentunit", "min": 0, "max": 1}, "overrides": []}, "datasource": {"type": "prometheus", "uid": "prometheus"}, "targets": [{"expr": "clamp_max(container_memory_working_set_bytes / container_spec_memory_limit_bytes, 1) and (container_spec_memory_limit_bytes > 0)", "legendFormat": "{{id}}", "refId": "A"}]}
   ]
 }

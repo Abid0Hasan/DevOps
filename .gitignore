@@ -1,12 +1,15 @@
 .env
 .env.*
 !.env.example
+node_modules/
+coverage/
+health-*.json
+health-*.log*
+result.json
 terraform/.terraform/
-terraform/.terraform.lock.hcl
 terraform/*.tfstate
 terraform/*.tfstate.*
 terraform/*.tfplan
 terraform/backend-*.hcl
 terraform/*.auto.tfvars
 terraform/bootstrap/.terraform/
-terraform/bootstrap/.terraform.lock.hcl
